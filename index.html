@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Personal Workout Tracker</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    h1, h2, h3 { margin-top: 1em; }
+    button { margin: 6px 0; padding: 6px 10px; }
+    input, select, textarea { margin: 6px 0; width: 100%; padding: 6px; }
+    .card { border: 1px solid #ccc; padding: 10px; margin-bottom: 10px; }
+    .hidden { display: none; }
+    .exercise { border: 1px dashed #aaa; padding: 8px; margin: 8px 0; }
+  </style>
+</head>
+<body>
+
+<h1>Workout Log</h1>
+<button id="startBtn">Start Workout</button>
+<button onclick="exportToExcel()">Export to Excel</button>
+
+<div id="log"></div>
+
+<div id="workoutForm" class="hidden">
+  <h2>New Workout</h2>
+
+  <label>Date</label>
+  <input type="date" id="date" />
+
+  <label>Workout Type</label>
+  <select id="type" onchange="toggleWorkoutType()">
+    <option value="">Select</option>
+    <option value="weightlifting">Weightlifting</option>
+    <option value="running">Running</option>
+  </select>
+
+  <div id="bodyweightSection">
+    <label>Bodyweight (lbs)</label>
+    <input type="number" id="bodyweight" />
+  </div>
+
+  <div id="liftingSection" class="hidden">
+    <h3>Exercises</h3>
+    <input list="exerciseList" id="exerciseInput" placeholder="Start typing exercise..." />
+    <datalist id="exerciseList"></datalist>
+    <button type="button" onclick="addExercise()">Add Exercise</button>
+    <div id="exercises"></div>
+  </div>
+
+  <div id="runningSection" class="hidden">
+    <label>Distance (miles)</label>
+    <input type="number" step="0.01" id="runDistance" />
+
+    <label>Time (hh:mm:ss)</label>
+    <input type="text" id="runTime" />
+
+    <label>Effort (1–10)</label>
+    <input type="number" min="1" max="10" id="runEffort" />
+
+    <label>Terrain</label>
+    <select id="runTerrain" onchange="toggleWeather()">
+      <option value="">Select</option>
+      <option value="Inside">Inside</option>
+      <option value="Outside">Outside</option>
+    </select>
+
+    <div id="weatherSection" class="hidden">
+      <label>Weather</label>
+      <select id="runWeather">
+        <option value="very cold">Very Cold</option>
+        <option value="cold">Cold</option>
+        <option value="normal">Normal</option>
+        <option value="hot">Hot</option>
+        <option value="very hot">Very Hot</option>
+      </select>
+    </div>
+  </div>
+
+  <label>Notes</label>
+  <textarea id="notes"></textarea>
+
+  <button type="button" onclick="saveWorkout()">Save Workout</button>
+  <button type="button" onclick="cancelWorkout()">Cancel</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+const exercisesMaster = [
+  'Barbell Bench Press','Dumbbell Bench Press','Incline Bench Press','Decline Bench Press',
+  'Squat','Front Squat','Deadlift','Romanian Deadlift','Hip Thrust',
+  'Pull-Up','Chin-Up','Lat Pulldown','Barbell Row','Dumbbell Row',
+  'Overhead Press','Arnold Press','Lateral Raise','Front Raise',
+  'Push-Up','Dip','Lunge','Walking Lunge','Step-Up',
+  'Bicep Curl','Hammer Curl','Tricep Pushdown','Skullcrusher'
+];
+
+let workouts = JSON.parse(localStorage.getItem('workouts') || '[]');
+let currentExercises = [];
+
+// ----------- INIT -----------
+document.getElementById('startBtn').addEventListener('click', startWorkout);
+
+(function renderExerciseList() {
+  const dl = document.getElementById('exerciseList');
+  exercisesMaster.forEach(e => {
+    const o = document.createElement('option');
+    o.value = e;
+    dl.appendChild(o);
+  });
+})();
+
+// ----------- WORKOUT FLOW -----------
+function startWorkout() {
+  document.getElementById('workoutForm').classList.remove('hidden');
+}
+
+function cancelWorkout() {
+  resetWorkoutForm();
+}
+
+function resetWorkoutForm() {
+  document.getElementById('workoutForm').classList.add('hidden');
+  document.getElementById('type').value = '';
+  document.getElementById('notes').value = '';
+  document.getElementById('bodyweight').value = '';
+  document.getElementById('runDistance').value = '';
+  document.getElementById('runTime').value = '';
+  document.getElementById('runEffort').value = '';
+  document.getElementById('runTerrain').value = '';
+  document.getElementById('weatherSection').classList.add('hidden');
+  currentExercises = [];
+  document.getElementById('exercises').innerHTML = '';
+}
+
+function toggleWorkoutType() {
+  const type = document.getElementById('type').value;
+  document.getElementById('liftingSection').classList.toggle('hidden', type !== 'weightlifting');
+  document.getElementById('runningSection').classList.toggle('hidden', type !== 'running');
+  document.getElementById('bodyweightSection').classList.toggle('hidden', type === 'running');
+}
+
+function toggleWeather() {
+  document.getElementById('weatherSection')
+    .classList.toggle('hidden', document.getElementById('runTerrain').value !== 'Outside');
+}
+
+// ----------- LIFTING -----------
+function addExercise() {
+  const name = document.getElementById('exerciseInput').value;
+  if (!exercisesMaster.includes(name)) return alert('Select a valid exercise');
+  currentExercises.push({ name, sets: [], pending: false });
+  document.getElementById('exerciseInput').value = '';
+  renderExercises();
+}
+
+function renderExercises() {
+  const div = document.getElementById('exercises');
+  div.innerHTML = '';
+
+  currentExercises.forEach((ex, i) => {
+    const d = document.createElement('div');
+    d.className = 'exercise';
+
+    let html = `<strong>${ex.name}</strong><br>`;
+    html += `<button type="button" onclick="showSetInputs(${i})">Add Set</button>`;
+    html += `<button type="button" onclick="removeExercise(${i})">Remove Exercise</button>`;
+
+    ex.sets.forEach((s, j) => {
+      html += `<div>Set ${j + 1}: ${s.reps} reps @ ${s.weight} lbs (Effort ${s.diff})</div>`;
+    });
+
+    if (ex.pending) {
+      html += `
+        <div>
+          <input type="number" inputmode="numeric" placeholder="Reps" id="reps-${i}">
+          <input type="number" inputmode="decimal" placeholder="Weight (lbs)" id="weight-${i}">
+          <input type="number" inputmode="numeric" placeholder="Effort (1–10)" id="diff-${i}">
+          <button type="button" onclick="saveSet(${i})">Save Set</button>
+        </div>`;
+    }
+
+    d.innerHTML = html;
+    div.appendChild(d);
+  });
+}
+
+function showSetInputs(i) {
+  currentExercises[i].pending = true;
+  renderExercises();
+}
+
+function saveSet(i) {
+  const reps = document.getElementById(`reps-${i}`).value;
+  const weight = document.getElementById(`weight-${i}`).value;
+  const diff = document.getElementById(`diff-${i}`).value;
+
+  if (!reps || !weight || !diff) return alert('Fill out all set fields');
+
+  currentExercises[i].sets.push({ reps, weight, diff });
+  currentExercises[i].pending = false;
+  renderExercises();
+}
+
+function removeExercise(i) {
+  if (!confirm('Remove this exercise?')) return;
+  currentExercises.splice(i, 1);
+  renderExercises();
+}
+
+// ----------- SAVE -----------
+function saveWorkout() {
+  const type = document.getElementById('type').value;
+  if (!type) return alert('Select workout type');
+
+  const workout = {
+    id: Date.now(),
+    date: document.getElementById('date').value,
+    type,
+    bodyweight: document.getElementById('bodyweight').value,
+    notes: document.getElementById('notes').value
+  };
+
+  if (type === 'weightlifting') workout.exercises = currentExercises;
+  else workout.running = {
+    distance: document.getElementById('runDistance').value,
+    time: document.getElementById('runTime').value,
+    effort: document.getElementById('runEffort').value,
+    terrain: document.getElementById('runTerrain').value,
+    weather: document.getElementById('runWeather').value || ''
+  };
+
+  workouts.push(workout);
+  localStorage.setItem('workouts', JSON.stringify(workouts));
+
+  resetWorkoutForm();
+  renderLog();
+}
+
+// ----------- LOG -----------
+function renderLog() {
+  const div = document.getElementById('log');
+  div.innerHTML = '';
+
+  workouts.forEach(w => {
+    const d = document.createElement('div');
+    d.className = 'card';
+
+    const info = document.createElement('span');
+    info.textContent = `${w.date} — ${w.type}`;
+
+    const btn = document.createElement('button');
+    btn.textContent = 'Delete';
+    btn.onclick = () => deleteWorkout(w.id);
+
+    d.appendChild(info);
+    d.appendChild(btn);
+    div.appendChild(d);
+  });
+}
+
+function deleteWorkout(id) {
+  if (!confirm('Delete workout?')) return;
+  workouts = workouts.filter(w => w.id !== id);
+  localStorage.setItem('workouts', JSON.stringify(workouts));
+  renderLog();
+}
+
+// ----------- EXPORT -----------
+function exportToExcel() {
+  const lift = [];
+  const run = [];
+
+  workouts.forEach(w => {
+    if (w.type === 'weightlifting') {
+      w.exercises.forEach(ex => ex.sets.forEach((s, i) => lift.push({
+        Date: w.date, Exercise: ex.name, Set: i + 1,
+        Reps: s.reps, Weight_lbs: s.weight, Effort: s.diff,
+        Bodyweight_lbs: w.bodyweight, Notes: w.notes
+      })));
+    } else run.push({
+      Date: w.date, Distance_miles: w.running.distance,
+      Time: w.running.time, Effort: w.running.effort,
+      Terrain: w.running.terrain, Weather: w.running.weather,
+      Bodyweight_lbs: w.bodyweight, Notes: w.notes
+    });
+  });
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lift), 'Weightlifting');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(run), 'Running');
+  XLSX.writeFile(wb, 'workout_backup.xlsx');
+}
+
+renderLog();
+</script>
+</body>
+</html>
